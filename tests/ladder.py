@@ -31,6 +31,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
     ap.add_argument("--data", default=str(ROOT / "data"))
+    ap.add_argument("--questions", default="questions.jsonl", help="question file inside --data")
     ap.add_argument("--n", type=int, default=10)
     ap.add_argument("--dtype", default="bfloat16")
     ap.add_argument("--mem_fraction", type=float, default=None)
@@ -40,10 +41,10 @@ def main():
     ap.add_argument("--debug", action="store_true")
     a = ap.parse_args()
     data = Path(a.data)
-    run = Run(f"ladder_{Path(a.model).name}", vars(a), data_files=[data / "questions.jsonl", data / "pool.jsonl"],
+    run = Run(f"ladder_{Path(a.model).name}", vars(a), data_files=[data / a.questions, data / "pool.jsonl"],
               debug=a.debug)
     log = run.log
-    qs = [json.loads(l) for l in open(data / "questions.jsonl", encoding="utf-8")][: a.n]
+    qs = [json.loads(l) for l in open(data / a.questions, encoding="utf-8")][: a.n]
     lm = LM(a.model, dtype=a.dtype, mem_fraction=a.mem_fraction)
     search = Search(data)
     out = JsonlWriter(run.path("ladder.jsonl"), key="key")

@@ -70,6 +70,7 @@ def main():
     ap.add_argument("--costs", default=None, help="costs.jsonl from bench_costs.py")
     ap.add_argument("--reserve_tokens", type=int, default=2500, help="admission headroom per new agent")
     ap.add_argument("--data", default=str(ROOT / "data"))
+    ap.add_argument("--questions", default="questions.jsonl", help="question file inside --data")
     ap.add_argument("--max_searches", type=int, default=6)
     ap.add_argument("--min_searches", type=int, default=0)
     ap.add_argument("--top_k", type=int, default=8)
@@ -83,9 +84,9 @@ def main():
 
     data = Path(a.data)
     name = a.run_name or f"exp2_{Path(a.model).name}_{a.policy}_{a.waits}_M{a.budget_gb:g}"
-    run = Run(name, vars(a), data_files=[data / "questions.jsonl", data / "pool.jsonl"], debug=a.debug)
+    run = Run(name, vars(a), data_files=[data / a.questions, data / "pool.jsonl"], debug=a.debug)
     log = run.log
-    qs = [json.loads(l) for l in open(data / "questions.jsonl", encoding="utf-8")][a.q_offset: a.q_offset + a.n_agents]
+    qs = [json.loads(l) for l in open(data / a.questions, encoding="utf-8")][a.q_offset: a.q_offset + a.n_agents]
     lm = LM(a.model, dtype=a.dtype, mem_fraction=a.mem_fraction)
     search = Search(data)
     bpt = lm.kv_bytes_per_token

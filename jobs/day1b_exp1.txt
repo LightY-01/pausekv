@@ -1,13 +1,20 @@
-# Day 1, part B: Experiment 1 (accuracy cost), 300 questions each, priority order. ~1-1.5 h per line (estimate).
-# If the 8B answered after <2 searches in check_prompt_8B, add  --min_searches 2  to EVERY line (same for all).
-.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action keep --n 300 --save_tokens --mem_fraction 0.30
-.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action delayed:0.25 --n 300 --mem_fraction 0.30
-.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action uniform:0.25 --n 300 --mem_fraction 0.30
-.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action immediate:0.25 --n 300 --mem_fraction 0.30
-.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action delayed:0.5 --n 300 --mem_fraction 0.30
-.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action uniform:0.5 --n 300 --mem_fraction 0.30
-# noise floor: lossless recompute in bf16 (how much do answers move with zero information loss?)
-.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action recompute --n 300 --mem_fraction 0.30
-# extra points for the accuracy-vs-r curve
-.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action delayed:0.1 --n 300 --mem_fraction 0.30
-.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action delayed:0.75 --n 300 --mem_fraction 0.30
+# Day 1, part B: Experiment 1 (accuracy cost of each pause action). Priority order.
+# Settings for ALL runs (decided from check_prompt_8B: with top_k 8 the 8B searched only 1-2 times, 1-3k tokens,
+# so delayed compression never triggered):  20 paragraphs per search, at least 4 and at most 8 searches.
+# 500 questions from questions_1000.jsonl (its first 300 = questions.jsonl).
+
+# 0. fp32 position test (4B fits in fp32): shows the 0.5 bf16 logit gap on the 8B is rounding, not a bug   ~1 min
+.venv/bin/python tests/test_positions.py --model models/Qwen3-4B --dtype float32
+# 1. quick look at the new settings (context length, searches, time per question)                        ~3 min
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action keep --n 20 --questions questions_1000.jsonl --top_k 20 --min_searches 4 --max_searches 8 --mem_fraction 0.30 --debug --run_name check_settings_8B
+
+# 2. Experiment 1
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action keep           --n 500 --questions questions_1000.jsonl --top_k 20 --min_searches 4 --max_searches 8 --mem_fraction 0.30 --save_tokens
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action delayed:0.25   --n 500 --questions questions_1000.jsonl --top_k 20 --min_searches 4 --max_searches 8 --mem_fraction 0.30
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action uniform:0.25   --n 500 --questions questions_1000.jsonl --top_k 20 --min_searches 4 --max_searches 8 --mem_fraction 0.30
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action immediate:0.25 --n 500 --questions questions_1000.jsonl --top_k 20 --min_searches 4 --max_searches 8 --mem_fraction 0.30
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action recompute      --n 500 --questions questions_1000.jsonl --top_k 20 --min_searches 4 --max_searches 8 --mem_fraction 0.30
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action delayed:0.5    --n 500 --questions questions_1000.jsonl --top_k 20 --min_searches 4 --max_searches 8 --mem_fraction 0.30
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action uniform:0.5    --n 500 --questions questions_1000.jsonl --top_k 20 --min_searches 4 --max_searches 8 --mem_fraction 0.30
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action delayed:0.1    --n 500 --questions questions_1000.jsonl --top_k 20 --min_searches 4 --max_searches 8 --mem_fraction 0.30
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action delayed:0.75   --n 500 --questions questions_1000.jsonl --top_k 20 --min_searches 4 --max_searches 8 --mem_fraction 0.30

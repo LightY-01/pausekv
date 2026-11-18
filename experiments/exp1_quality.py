@@ -27,6 +27,7 @@ def main():
     ap.add_argument("--model", required=True)
     ap.add_argument("--action", default="keep", help="keep|offload|recompute|delayed:r|immediate:r|uniform:r")
     ap.add_argument("--data", default=str(ROOT / "data"))
+    ap.add_argument("--questions", default="questions.jsonl", help="question file inside --data")
     ap.add_argument("--n", type=int, default=300)
     ap.add_argument("--max_searches", type=int, default=6)
     ap.add_argument("--min_searches", type=int, default=0, help="send the agent back to search if it answers earlier")
@@ -44,10 +45,10 @@ def main():
     torch.manual_seed(a.seed)
     data = Path(a.data)
     name = a.run_name or f"exp1_{Path(a.model).name}_{a.action.replace(':', '-')}"
-    run = Run(name, vars(a), data_files=[data / "questions.jsonl", data / "pool.jsonl"],
+    run = Run(name, vars(a), data_files=[data / a.questions, data / "pool.jsonl"],
               debug=a.debug, resume_dir=a.resume)
     log = run.log
-    qs = [json.loads(l) for l in open(data / "questions.jsonl", encoding="utf-8")][: a.n]
+    qs = [json.loads(l) for l in open(data / a.questions, encoding="utf-8")][: a.n]
     lm = LM(a.model, dtype=a.dtype, mem_fraction=a.mem_fraction)
     search = Search(data)
     out = JsonlWriter(run.path("results.jsonl"))
