@@ -7,6 +7,10 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 MJ="$HOME/venv_mjlab"
 MJ_SITE="$("$MJ/bin/python" -c 'import site; print(site.getsitepackages()[0])')"
+# Where venv_mjlab really loads torch from (may differ from its site-packages, e.g. via its own .pth files).
+TORCH_DIR="$("$MJ/bin/python" -c 'import torch, os; print(os.path.dirname(os.path.dirname(torch.__file__)))')"
+echo "venv_mjlab site-packages: $MJ_SITE"
+echo "venv_mjlab torch dir:     $TORCH_DIR"
 PYBIN="$(readlink -f "$MJ/bin/python")"   # same base interpreter as venv_mjlab
 
 if [ ! -x .venv/bin/python ]; then
@@ -14,7 +18,8 @@ if [ ! -x .venv/bin/python ]; then
 fi
 OUR_SITE="$(.venv/bin/python -c 'import site; print(site.getsitepackages()[0])')"
 # Our site-packages is searched first; venv_mjlab's only for what we don't have (torch, triton, nvidia-*).
-echo "$MJ_SITE" > "$OUR_SITE/zz_venv_mjlab_torch.pth"
+# addsitedir (unlike a plain path line) also processes .pth files inside those dirs. Appended -> ours win.
+printf 'import site; site.addsitedir("%s"); site.addsitedir("%s")\n' "$TORCH_DIR" "$MJ_SITE" > "$OUR_SITE/zz_venv_mjlab_torch.pth"
 
 if .venv/bin/python -m pip --version >/dev/null 2>&1; then
   .venv/bin/python -m pip install --no-index --find-links server_env/wheels -r server_env/requirements-server.txt
