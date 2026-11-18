@@ -18,9 +18,9 @@ def parse_action(s):
     return s, None
 
 
-def run_episode(lm, search, q, action, max_searches=6, max_new=256, top_k=8, save_tokens=False):
+def run_episode(lm, search, q, action, max_searches=6, max_new=256, top_k=8, save_tokens=False, min_searches=0):
     mode, r = parse_action(action)
-    a = Agent(lm, q["question"], max_searches=max_searches, max_new=max_new)
+    a = Agent(lm, q["question"], max_searches=max_searches, max_new=max_new, min_searches=min_searches)
     t0 = time.perf_counter()
     a.start()
     retrieved_titles, pauses = set(), []
@@ -31,6 +31,9 @@ def run_episode(lm, search, q, action, max_searches=6, max_new=256, top_k=8, sav
             break
         if kind == "limit":
             a.force_answer()
+            continue
+        if kind == "nudge":
+            a.nudge()
             continue
         p = {"turn": a.turn, "logical": a.kv.logical_len, "phys_before": a.kv.phys_len}
         # ---- pause action
@@ -60,7 +63,7 @@ def run_episode(lm, search, q, action, max_searches=6, max_new=256, top_k=8, sav
         "id": q["id"], "action": action, "pred": pred, "gold": q["answer"],
         "em": exact_match(pred, q["answer"]), "f1": f1_score(pred, q["answer"]),
         "n_searches": a.n_searches, "turns": a.turn, "gen_tokens": a.gen_tokens, "tool_tokens": a.tool_tokens,
-        "logical_len": a.kv.logical_len, "phys_len": a.kv.phys_len, "malformed_calls": a.malformed,
+        "logical_len": a.kv.logical_len, "phys_len": a.kv.phys_len, "malformed_calls": a.malformed, "nudges": a.nudges,
         "gold_retrieved": sum(t in retrieved_titles for t in q["gold_titles"]), "n_gold": len(q["gold_titles"]),
         "queries": a.queries, "steps": a.steps, "pauses": pauses,
         "final_slots_by_type": a.kv.slots_by_type(), "wall_s": round(time.perf_counter() - t0, 3),

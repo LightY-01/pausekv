@@ -19,8 +19,11 @@ SYSTEM_PROMPT = (
     "You answer multi-hop questions with a search tool over Wikipedia paragraphs. "
     "Search step by step: read the returned paragraphs and use what you learn to write the next search. "
     "You may search at most {max_searches} times. "
-    "When you know the answer, reply with ONLY the final answer: a short phrase such as a name, a date, "
-    "a number, or yes/no. No explanation and no tool call in the final reply."
+    "Every question needs two or more facts from different paragraphs, and you do not know them yet: "
+    "always call the search tool first, and search again for each missing fact. Never answer from memory. "
+    "When the paragraphs you found contain every fact you need, reply with one line that starts with "
+    "'Final answer:' followed by the answer, as short as possible (an entity name, a date or a number; "
+    "for a question that asks whether something is true, a single word). No tool call in the final reply."
 )
 
 TOOLS = [{"type": "function", "function": {
@@ -34,10 +37,12 @@ ASSISTANT_HEADER = "<|im_start|>assistant\n<think>\n\n</think>\n\n"  # what enab
 
 
 class Agent:
-    def __init__(self, lm, question, max_searches=6, max_new=256):
+    def __init__(self, lm, question, max_searches=6, max_new=256, min_searches=0):
         self.lm = lm
         self.question = question
         self.max_searches = max_searches
+        self.min_searches = min_searches
+        self.nudges = 0
         self.max_new = max_new
         self.kv = AgentKV()
         self.turn = 0          # turn k = assistant message k (+ its tool response)
@@ -95,6 +100,8 @@ class Agent:
             return "limit", None
         if "<tool_call>" in text:
             self.malformed += 1
+        if self.n_searches < self.min_searches:
+            return "nudge", None
         return "done", clean_answer(text)
 
     def resume(self, tool_text):
@@ -109,9 +116,16 @@ class Agent:
         self.pending = []
         self.turn += 1
 
+    def nudge(self):
+        """Answered before min_searches: send it back to search (counts as a user span)."""
+        self.nudges += 1
+        self._user_turn("Before answering, search again to check each fact you need.")
+
     def force_answer(self):
         """Search limit reached: ask for the final answer (counts as a user span)."""
-        msg = "Search limit reached. Reply now with only the final answer."
+        self._user_turn("Search limit reached. Reply now with 'Final answer:' and the answer.")
+
+    def _user_turn(self, msg):
         chunk = "\n<|im_start|>user\n" + msg + "<|im_end|>\n" + ASSISTANT_HEADER
         self.messages.append({"role": "user", "content": msg})
         ids = self.pending + self.lm.tok(chunk, add_special_tokens=False)["input_ids"]
@@ -131,5 +145,8 @@ def _ids(x):
 
 def clean_answer(text):
     t = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
-    t = re.sub(r"^(final answer|answer)\s*[:\-]\s*", "", t, flags=re.I).strip()
+    m = re.findall(r"final answer\s*[:\-]\s*(.+)", t, flags=re.I)
+    if m:
+        return m[-1].strip().rstrip(".")
+    t = re.sub(r"^(answer)\s*[:\-]\s*", "", t, flags=re.I).strip()
     return t.splitlines()[0].strip().rstrip(".") if t else ""

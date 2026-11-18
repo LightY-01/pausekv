@@ -91,6 +91,9 @@ def main():
     for T in a.lengths:
         # prefill (== recompute resume cost), chunked like the real code
         ts = []
+        st = AgentKV(); st.add_span("system", 0, 0)
+        lm.feed(st, rng.integers(1000, 30000, T).tolist())  # untimed warm-up for this shape
+        del st
         for rep in range(a.repeats):
             ids = rng.integers(1000, 30000, T).tolist()
             st = AgentKV(); st.add_span("system", 0, 0)

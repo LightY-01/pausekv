@@ -71,6 +71,7 @@ def main():
     ap.add_argument("--reserve_tokens", type=int, default=2500, help="admission headroom per new agent")
     ap.add_argument("--data", default=str(ROOT / "data"))
     ap.add_argument("--max_searches", type=int, default=6)
+    ap.add_argument("--min_searches", type=int, default=0)
     ap.add_argument("--top_k", type=int, default=8)
     ap.add_argument("--max_new", type=int, default=256)
     ap.add_argument("--dtype", default="bfloat16")
@@ -234,7 +235,8 @@ def main():
             emit("over_budget", r, needed_gb=round(needed / 2**30, 3))
         r.state = "running"
         if r.agent is None:
-            r.agent = Agent(lm, r.q["question"], max_searches=a.max_searches, max_new=a.max_new)
+            r.agent = Agent(lm, r.q["question"], max_searches=a.max_searches, max_new=a.max_new,
+                            min_searches=a.min_searches)
             r.agent.start()
             emit("start", r)
         else:
@@ -254,6 +256,9 @@ def main():
             kind, payload = r.agent.run_until_pause()
             if kind == "limit":
                 r.agent.force_answer()
+                continue
+            if kind == "nudge":
+                r.agent.nudge()
                 continue
             break
         if kind == "done":

@@ -7,3 +7,4 @@ runs/
 logs/
 *.bundle
 server_info.txt
+server_env/wheels/

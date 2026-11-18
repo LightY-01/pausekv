@@ -1,0 +1,13 @@
+# Day 1, part B: Experiment 1 (accuracy cost), 300 questions each, priority order. ~1-1.5 h per line (estimate).
+# If the 8B answered after <2 searches in check_prompt_8B, add  --min_searches 2  to EVERY line (same for all).
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action keep --n 300 --save_tokens --mem_fraction 0.30
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action delayed:0.25 --n 300 --mem_fraction 0.30
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action uniform:0.25 --n 300 --mem_fraction 0.30
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action immediate:0.25 --n 300 --mem_fraction 0.30
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action delayed:0.5 --n 300 --mem_fraction 0.30
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action uniform:0.5 --n 300 --mem_fraction 0.30
+# noise floor: lossless recompute in bf16 (how much do answers move with zero information loss?)
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action recompute --n 300 --mem_fraction 0.30
+# extra points for the accuracy-vs-r curve
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action delayed:0.1 --n 300 --mem_fraction 0.30
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action delayed:0.75 --n 300 --mem_fraction 0.30

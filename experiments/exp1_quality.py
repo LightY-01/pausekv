@@ -29,6 +29,7 @@ def main():
     ap.add_argument("--data", default=str(ROOT / "data"))
     ap.add_argument("--n", type=int, default=300)
     ap.add_argument("--max_searches", type=int, default=6)
+    ap.add_argument("--min_searches", type=int, default=0, help="send the agent back to search if it answers earlier")
     ap.add_argument("--top_k", type=int, default=8)
     ap.add_argument("--max_new", type=int, default=256)
     ap.add_argument("--dtype", default="bfloat16")
@@ -59,7 +60,8 @@ def main():
             continue
         torch.cuda.reset_peak_memory_stats()
         try:
-            rec = run_episode(lm, search, q, a.action, a.max_searches, a.max_new, a.top_k, a.save_tokens)
+            rec = run_episode(lm, search, q, a.action, a.max_searches, a.max_new, a.top_k, a.save_tokens,
+                              min_searches=a.min_searches)
         except torch.cuda.OutOfMemoryError:
             log.exception("OOM on %s", q["id"])
             torch.cuda.empty_cache()

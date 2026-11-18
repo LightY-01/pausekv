@@ -1,0 +1,12 @@
+# Day 1, part A: correctness + prompt checks on the real models (~1.5-2 h). Look at the results before part B.
+
+# 1. position test on the 8B (bf16 tolerance)                                     ~2 min
+.venv/bin/python tests/test_positions.py --model models/Qwen3-8B --dtype bfloat16
+# 2. bit-exact recompute check in float32 (4B in fp32 = 16 GB fits our 30 GB)       ~15 min
+.venv/bin/python tests/ladder.py --model models/Qwen3-4B --dtype float32 --n 10 --actions recompute offload delayed:1.0 --mem_fraction 0.30
+# 3. prompt / behaviour check on the 8B: does it search 2+ times by itself?          ~10 min
+.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action keep --n 20 --save_tokens --mem_fraction 0.30 --debug --run_name check_prompt_8B
+# 4. full ladder on the 8B, bf16 (30 questions x 7 actions)                          ~1 h
+.venv/bin/python tests/ladder.py --model models/Qwen3-8B --n 30 --mem_fraction 0.30
+# 5. cost tables (timing: keep this the ONLY job of ours on the GPU)                  ~30-45 min
+.venv/bin/python experiments/bench_costs.py --model models/Qwen3-8B --mem_fraction 0.30
