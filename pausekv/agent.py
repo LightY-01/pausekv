@@ -37,12 +37,15 @@ ASSISTANT_HEADER = "<|im_start|>assistant\n<think>\n\n</think>\n\n"  # what enab
 
 
 class Agent:
-    def __init__(self, lm, question, max_searches=6, max_new=256, min_searches=0):
+    def __init__(self, lm, question, max_searches=6, max_new=256, min_searches=0, max_nudges=2, max_ctx=24000):
         self.lm = lm
         self.question = question
         self.max_searches = max_searches
         self.min_searches = min_searches
         self.nudges = 0
+        self.max_nudges = max_nudges   # bound on "search again" messages (an unbounded loop once grew to ~66k tokens)
+        self.max_ctx = max_ctx         # hard context cap: past it, the agent must answer
+        self.forced = False            # force_answer() was sent: the next reply is final, whatever it is
         self.max_new = max_new
         self.kv = AgentKV()
         self.turn = 0          # turn k = assistant message k (+ its tool response)
@@ -84,6 +87,8 @@ class Agent:
                 "gen_s": round(time.perf_counter() - t0, 4)}
         self.steps.append(step)
         m = TOOL_CALL_RE.search(text)
+        if self.forced:  # one forced-answer message only; a tool call here is just a (wrong) final answer
+            return "done", clean_answer(TOOL_CALL_RE.sub("", text))
         if m:
             try:
                 call = json.loads(m.group(1))
@@ -92,7 +97,7 @@ class Agent:
                 query = ""
             if not query:
                 self.malformed += 1
-            if self.n_searches < self.max_searches:
+            if self.n_searches < self.max_searches and self.kv.logical_len < self.max_ctx:
                 self.n_searches += 1
                 self.queries.append(query)
                 step["tool_query"] = query
@@ -100,7 +105,8 @@ class Agent:
             return "limit", None
         if "<tool_call>" in text:
             self.malformed += 1
-        if self.n_searches < self.min_searches:
+        if (self.n_searches < self.min_searches and self.nudges < self.max_nudges
+                and self.kv.logical_len < self.max_ctx):
             return "nudge", None
         return "done", clean_answer(text)
 
@@ -122,7 +128,8 @@ class Agent:
         self._user_turn("Before answering, search again to check each fact you need.")
 
     def force_answer(self):
-        """Search limit reached: ask for the final answer (counts as a user span)."""
+        """Search limit reached: ask for the final answer (counts as a user span). Sent at most once."""
+        self.forced = True
         self._user_turn("Search limit reached. Reply now with 'Final answer:' and the answer.")
 
     def _user_turn(self, msg):

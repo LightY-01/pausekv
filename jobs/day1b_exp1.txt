@@ -2,12 +2,10 @@
 # Settings for ALL runs (decided from check_prompt_8B: with top_k 8 the 8B searched only 1-2 times, 1-3k tokens,
 # so delayed compression never triggered):  20 paragraphs per search, at least 4 and at most 8 searches.
 # 500 questions from questions_1000.jsonl (its first 300 = questions.jsonl).
+# Agent limits (after a runaway nudge loop hit OOM in the check): at most 2 'search again' nudges,
+# one forced-answer message, 24k-token context cap.
 
-# 0. fp32 position test (4B fits in fp32): shows the 0.5 bf16 logit gap on the 8B is rounding, not a bug   ~1 min
-.venv/bin/python tests/test_positions.py --model models/Qwen3-4B --dtype float32
-# 1. quick look at the new settings (context length, searches, time per question)                        ~3 min
-.venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action keep --n 20 --questions questions_1000.jsonl --top_k 20 --min_searches 4 --max_searches 8 --mem_fraction 0.30 --debug --run_name check_settings_8B
-
+# (the fp32 position test and the settings check already ran: ALL PASS, ~5-6 s/question, 9-12k tokens)
 # 2. Experiment 1
 .venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action keep           --n 500 --questions questions_1000.jsonl --top_k 20 --min_searches 4 --max_searches 8 --mem_fraction 0.30 --save_tokens
 .venv/bin/python experiments/exp1_quality.py --model models/Qwen3-8B --action delayed:0.25   --n 500 --questions questions_1000.jsonl --top_k 20 --min_searches 4 --max_searches 8 --mem_fraction 0.30

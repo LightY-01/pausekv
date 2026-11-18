@@ -63,7 +63,7 @@ def run_episode(lm, search, q, action, max_searches=6, max_new=256, top_k=8, sav
         "id": q["id"], "action": action, "pred": pred, "gold": q["answer"],
         "em": exact_match(pred, q["answer"]), "f1": f1_score(pred, q["answer"]),
         "n_searches": a.n_searches, "turns": a.turn, "gen_tokens": a.gen_tokens, "tool_tokens": a.tool_tokens,
-        "logical_len": a.kv.logical_len, "phys_len": a.kv.phys_len, "malformed_calls": a.malformed, "nudges": a.nudges,
+        "logical_len": a.kv.logical_len, "phys_len": a.kv.phys_len, "malformed_calls": a.malformed, "nudges": a.nudges, "forced_answer": a.forced,
         "gold_retrieved": sum(t in retrieved_titles for t in q["gold_titles"]), "n_gold": len(q["gold_titles"]),
         "queries": a.queries, "steps": a.steps, "pauses": pauses,
         "final_slots_by_type": a.kv.slots_by_type(), "wall_s": round(time.perf_counter() - t0, 3),
