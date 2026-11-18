@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time server setup, fully offline. Run from ~/pausekv:   bash scripts/server/setup_env.sh
+# One-time server setup, fully offline. Run from ~/Harsha/project:   bash scripts/server/setup_env.sh
 #  * creates OUR OWN venv in .venv (the shared venv_mjlab is never modified)
 #  * torch 2.11.0+cu128 is reused read-only from venv_mjlab (same version as our uv.lock)
 #  * everything else comes from server_env/wheels (pinned in server_env/requirements-server.txt)

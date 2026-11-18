@@ -8,3 +8,4 @@ logs/
 *.bundle
 server_info.txt
 server_env/wheels/
+/server_info.sh

@@ -4,7 +4,7 @@
 #   code snapshot next to the log, registry entry in ~/gpu_jobs/ for jobs.sh.
 #
 #   scripts/server/pk_launch.sh <initials> <jobs-file>
-#   scripts/server/pk_launch.sh jr jobs/day1.txt
+#   scripts/server/pk_launch.sh hs jobs/day1a_checks.txt
 #
 # Env overrides: GPU=<n> (nvidia-smi index), MIN_FREE_MB (default 32000), FORCE=1 (ask the team first),
 #                MEM_LIMIT (MPS hard cap for our process, default 30G).
