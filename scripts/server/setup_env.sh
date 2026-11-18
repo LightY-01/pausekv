@@ -17,9 +17,18 @@ if [ ! -x .venv/bin/python ]; then
   "$PYBIN" -m venv .venv || { echo "venv module failed; trying --without-pip"; "$PYBIN" -m venv --without-pip .venv; }
 fi
 OUR_SITE="$(.venv/bin/python -c 'import site; print(site.getsitepackages()[0])')"
-# Our site-packages is searched first; venv_mjlab's only for what we don't have (torch, triton, nvidia-*).
-# addsitedir (unlike a plain path line) also processes .pth files inside those dirs. Appended -> ours win.
-printf 'import site; site.addsitedir("%s"); site.addsitedir("%s")\n' "$TORCH_DIR" "$MJ_SITE" > "$OUR_SITE/zz_venv_mjlab_torch.pth"
+# Mirror of the torch env made of symlinks to every entry EXCEPT torchvision/torchaudio: that env's torchvision
+# is built for CUDA 13.0 (torch is 12.8) and transformers crashes when it imports it. We don't need it.
+# venv_mjlab's own site-packages is NOT added (its .pth would re-expose the whole torch env).
+MIRROR="$PWD/.venv/torch_mirror"
+mkdir -p "$MIRROR"
+for e in "$TORCH_DIR"/*; do
+  n="$(basename "$e")"
+  case "$n" in torchvision*|torchaudio*) continue ;; esac
+  ln -sfn "$e" "$MIRROR/$n"
+done
+# Searched after our own site-packages, so our pinned packages win; torch/triton/nvidia-* come from the mirror.
+printf 'import site; site.addsitedir("%s")\n' "$MIRROR" > "$OUR_SITE/zz_venv_mjlab_torch.pth"
 
 if .venv/bin/python -m pip --version >/dev/null 2>&1; then
   .venv/bin/python -m pip install --no-index --find-links server_env/wheels -r server_env/requirements-server.txt
@@ -36,6 +45,10 @@ print("torch", torch.__version__, "from", torch.__file__)
 print("transformers", transformers.__version__, "| bm25s", bm25s.__version__, "| numpy", numpy.__version__)
 assert torch.__version__ == "2.11.0+cu128", "torch version differs from uv.lock"
 assert transformers.__version__ == "5.23.0"
+import importlib.util
+assert importlib.util.find_spec("torchvision") is None, "torchvision is visible (CUDA mismatch breaks transformers)"
+from transformers import AutoModelForCausalLM, Qwen3ForCausalLM  # the import that failed before
+print("model classes import OK")
 print("cuda", torch.cuda.is_available(), torch.cuda.get_device_name(0))
 # pinned memory check (ulimit -l is small on this server): 1 GiB pinned buffer + copy speed
 g = torch.empty(2**29, dtype=torch.bfloat16, device="cuda")
