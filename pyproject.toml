@@ -1,0 +1,25 @@
+[project]
+name = "pausekv"
+version = "0.1.0"
+description = "Quality-aware KV cache management for paused LLM agents (IE624 project)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "bm25s>=0.3.16",
+    "huggingface-hub>=2.4.0",
+    "numpy>=2.5.5",
+    "pandas>=3.1.1",
+    "pyarrow>=26.0.1",
+    "torch==2.11.0",
+    "transformers>=5.23.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu128" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true

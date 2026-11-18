@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+models/
+runs/
+logs/
+*.bundle
+server_info.txt

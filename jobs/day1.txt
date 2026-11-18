@@ -1,0 +1,17 @@
+# Day 1 on the server. Order = priority. Each line is one job; they run one after another.
+# M8 = models/Qwen3-8B. All use --mem_fraction 0.30 (our 30 GB share of the 96 GB card).
+
+# 1. correctness ladder on the real model (30 questions x 7 actions)  ~1-2 h
+uv run python tests/test_positions.py --model models/Qwen3-8B --dtype bfloat16
+uv run python tests/ladder.py --model models/Qwen3-8B --n 30 --mem_fraction 0.30
+
+# 2. cost tables (timing: nothing else of ours should run at the same time)  ~30-60 min
+uv run python experiments/bench_costs.py --model models/Qwen3-8B --mem_fraction 0.30
+
+# 3. Experiment 1, in priority order (300 questions each)
+uv run python experiments/exp1_quality.py --model models/Qwen3-8B --action keep --n 300 --save_tokens --mem_fraction 0.30
+uv run python experiments/exp1_quality.py --model models/Qwen3-8B --action delayed:0.25 --n 300 --mem_fraction 0.30
+uv run python experiments/exp1_quality.py --model models/Qwen3-8B --action uniform:0.25 --n 300 --mem_fraction 0.30
+uv run python experiments/exp1_quality.py --model models/Qwen3-8B --action immediate:0.25 --n 300 --mem_fraction 0.30
+uv run python experiments/exp1_quality.py --model models/Qwen3-8B --action delayed:0.5 --n 300 --mem_fraction 0.30
+uv run python experiments/exp1_quality.py --model models/Qwen3-8B --action uniform:0.5 --n 300 --mem_fraction 0.30
