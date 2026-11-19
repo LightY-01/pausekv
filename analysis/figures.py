@@ -325,6 +325,13 @@ def main():
     (out / "gen").mkdir(parents=True, exist_ok=True)
     exp1(a.runs, out)
     exp2(a.runs, out, a.exp2_prefix)
+    # fixed names the report includes, so switching day 2 -> day 3 data needs no LaTeX edit
+    import shutil
+    for f in list((out / "figs").glob(f"{a.exp2_prefix}_*.pdf")) + list((out / "gen").glob(f"{a.exp2_prefix}_*.tex")):
+        shutil.copyfile(f, f.with_name("main" + f.name[len(a.exp2_prefix):]))
+    (out / "gen" / "main_prefix.tex").write_text(
+        r"\newcommand{\ExpTwoData}{" + ("day 3, pinned pool" if a.exp2_prefix == "exp2p" else
+                                         "day 2, PRELIMINARY: per-offload pinning") + "}\n")
     offload_cost(a.runs, out)
     (out / "gen" / "sources.txt").write_text("\n".join(SOURCES) + "\n")
 
