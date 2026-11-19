@@ -19,10 +19,19 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from pausekv.runlog import JsonlWriter, Run  # noqa: E402
 
-PROMPT = ("You grade answers to a quiz question.\n"
-          "Question: {q}\nReference answer: {gold}\nStudent answer: {pred}\n\n"
-          "Does the student answer give the same answer as the reference (extra words are fine; "
-          "a different or missing answer is not)? Reply with only yes or no.")
+PROMPTS = {
+    # day 2a: lenient. Found to say yes when the gold merely APPEARS in a long answer (uniform compression).
+    "lenient": ("You grade answers to a quiz question.\n"
+                "Question: {q}\nReference answer: {gold}\nStudent answer: {pred}\n\n"
+                "Does the student answer give the same answer as the reference (extra words are fine; "
+                "a different or missing answer is not)? Reply with only yes or no."),
+    "strict": ("You grade answers to a quiz question.\n"
+               "Question: {q}\nReference answer: {gold}\nStudent answer: {pred}\n\n"
+               "First find the student's FINAL answer to the question. Ignore other names, places or facts the "
+               "student mentions along the way, even if one of them matches the reference. Is the student's "
+               "final answer the same as the reference answer (a shorter or longer wording of the same thing "
+               "is fine)? Reply with only yes or no."),
+}
 
 
 def main():
@@ -32,13 +41,14 @@ def main():
     ap.add_argument("--questions", default="questions_1000.jsonl")
     ap.add_argument("--mem_fraction", type=float, default=None)
     ap.add_argument("--debug", action="store_true")
+    ap.add_argument("--prompt", default="lenient", choices=sorted(PROMPTS))
     ap.add_argument("--limit", type=int, default=None, help="judge only the first N per run (testing)")
     ap.add_argument("--control", action="store_true",
                     help="also judge the FIRST run with predictions shuffled across questions (should be ~all 'no')")
     ap.add_argument("runs", nargs="+")
     a = ap.parse_args()
     qfile = Path(a.data) / a.questions
-    run = Run(f"judge_{Path(a.model).name}", vars(a),
+    run = Run(f"judge_{a.prompt}_{Path(a.model).name}", vars(a),
               data_files=[qfile] + [Path(d) / "results.jsonl" for d in a.runs], debug=a.debug)
     log = run.log
     if a.mem_fraction:
@@ -65,7 +75,7 @@ def main():
             key = f"{name}|{r['id']}"
             if key in out.done or "error" in r:
                 continue
-            msg = PROMPT.format(q=questions[r["id"]], gold=r["gold"], pred=r["pred"] or "(empty)")
+            msg = PROMPTS[a.prompt].format(q=questions[r["id"]], gold=r["gold"], pred=r["pred"] or "(empty)")
             ids = tok.apply_chat_template([{"role": "user", "content": msg}], add_generation_prompt=True,
                                           enable_thinking=False, tokenize=True)
             ids = ids["input_ids"] if hasattr(ids, "keys") else ids

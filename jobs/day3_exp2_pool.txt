@@ -5,6 +5,9 @@
 # 0. pool test on this machine (1 min)
 .venv/bin/python tests/test_pinned_pool.py
 
+# 0b. strict LLM judge (the day-2a lenient judge says yes when the gold merely appears in a long answer) ~10 min
+.venv/bin/python analysis/judge.py --model models/Qwen3-8B --mem_fraction 0.30 --prompt strict --control runs/20261119-104235_exp1_Qwen3-8B_keep runs/20261119-012338_exp1_Qwen3-8B_delayed-0.25 runs/20261119-020402_exp1_Qwen3-8B_uniform-0.25 runs/20261119-031803_exp1_Qwen3-8B_immediate-0.25 runs/20261119-035819_exp1_Qwen3-8B_recompute runs/20261119-045705_exp1_Qwen3-8B_delayed-0.5 runs/20261119-053753_exp1_Qwen3-8B_uniform-0.5 runs/20261119-064738_exp1_Qwen3-8B_delayed-0.1 runs/20261119-072753_exp1_Qwen3-8B_delayed-0.75
+
 # 1. day-2 matrix again (A-F, 38 runs, ~3.5-4 h)
 # A medium native
 .venv/bin/python experiments/exp2_serving.py --model models/Qwen3-8B --questions questions_1000.jsonl --q_offset 500 --top_k 20 --min_searches 4 --max_searches 8 --mem_fraction 0.30 --arrival_mean_s 1 --costs runs/20261119-004002_bench_Qwen3-8B/costs.jsonl --dq_json configs/dq_exp1.json --ratios 0.5 0.25 0.1 --eps 0.02 --compress_r 0.25 --pinned_gb 40 --budget_gb 3 --policy keep --waits medium --seed 0 --run_name exp2p_keep_medium_native_s0
