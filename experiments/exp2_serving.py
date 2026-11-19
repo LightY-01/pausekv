@@ -52,6 +52,7 @@ class Rt:
         self.admit_t = self.done_t = None
         self.actions, self.preempted, self.resume_delays, self.queue_waits = [], 0, [], []
         self.ttl_gen = 0
+        self.expect_back = 0.0
 
 
 def main():
@@ -68,6 +69,9 @@ def main():
     ap.add_argument("--dq_json", default=None, help='accuracy drops from Exp1, e.g. {"delayed:0.5":0.01,"delayed:0.25":0.04}')
     ap.add_argument("--eps", type=float, default=0.02)
     ap.add_argument("--costs", default=None, help="costs.jsonl from bench_costs.py")
+    ap.add_argument("--link_gbps", type=float, default=None,
+                    help="EMULATE a slower CPU<->GPU link: offload/reload sleep until bytes/link_gbps has passed")
+    ap.add_argument("--ratios", type=float, nargs="+", default=[0.5, 0.25], help="compression ratios PauseKV may use")
     ap.add_argument("--reserve_tokens", type=int, default=2500, help="admission headroom per new agent")
     ap.add_argument("--data", default=str(ROOT / "data"))
     ap.add_argument("--questions", default="questions.jsonl", help="question file inside --data")
@@ -91,10 +95,10 @@ def main():
     search = Search(data)
     bpt = lm.kv_bytes_per_token
     M = a.budget_gb * 2**30
-    cost = CostModel(a.costs)
+    cost = CostModel(a.costs, link_gbps=a.link_gbps)
     dq = json.loads(Path(a.dq_json).read_text()) if a.dq_json and Path(a.dq_json).exists() else \
         (json.loads(a.dq_json) if a.dq_json else {})
-    ctrl = Controller(cost, dq, eps=a.eps, ratios=(0.5, 0.25), mode=a.compress_mode)
+    ctrl = Controller(cost, dq, eps=a.eps, ratios=tuple(a.ratios), mode=a.compress_mode)
     events = JsonlWriter(run.path("events.jsonl"), key="n")
     agents_out = JsonlWriter(run.path("agents.jsonl"), key="idx")
 
@@ -173,12 +177,17 @@ def main():
             apply_action(x, act, reason="preempt")
             x.preempted += 1
 
+    def emulate_link(nbytes, measured_s):
+        if a.link_gbps:
+            time.sleep(max(0.0, nbytes / (a.link_gbps * 1e9) - measured_s))
+
     def apply_action(r, act, reason="pause"):
         kv = r.agent.kv
         t = time.perf_counter()
         before = gpu_bytes(r)
         if act == "offload" and kv.where == "gpu":
             offload(kv)
+            emulate_link(before, time.perf_counter() - t)
         elif act == "recompute" and kv.where in ("gpu", "cpu"):
             drop(kv)
         elif act.startswith(("delayed", "immediate", "uniform")) and kv.where == "gpu":
@@ -216,7 +225,8 @@ def main():
         """PauseKV only: re-decide paused GPU caches when someone is waiting for memory."""
         if a.policy != "pausekv":
             return
-        for x in sorted((x for x in rts if x.state == "paused" and gpu_bytes(x) > 0), key=gpu_bytes, reverse=True):
+        paused = [x for x in rts if x.state == "paused" and gpu_bytes(x) > 0]
+        for x in sorted(paused, key=lambda x: (x.expect_back - now(), gpu_bytes(x)), reverse=True):
             d = deficit()
             if d <= 0:
                 break
@@ -245,6 +255,7 @@ def main():
             t = time.perf_counter()
             if kv.where == "cpu":
                 reload(kv, lm.config)
+                emulate_link(kv.phys_len * bpt, time.perf_counter() - t)
             elif kv.where == "dropped":
                 lm.rebuild(kv)
             torch.cuda.synchronize()
@@ -280,6 +291,7 @@ def main():
         r.tool_text = search.format(hits) if hits else "No results. Write a search query."
         r.tool_type, wait = plan[(r.idx, r.agent.n_searches - 1)]
         r.state = "paused"
+        r.expect_back = now() + mean_wait[r.tool_type]  # the controller knows the tool type, not the real wait
         emit("pause", r, tool_type=r.tool_type, wait_s=round(wait, 3), phys=r.agent.kv.phys_len,
              logical=r.agent.kv.logical_len, slots=r.agent.kv.slots_by_type())
         act = decide_pause(r)

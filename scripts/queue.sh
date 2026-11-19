@@ -9,6 +9,7 @@ mkdir -p logs/queue
 q="logs/queue/$(basename "$f" .txt).log"
 i=0
 while IFS= read -r line || [ -n "$line" ]; do
+  line="${line%$'\r'}"   # tolerate Windows line endings (a stray CR once broke a job's last argument)
   [[ -z "${line// }" || "$line" == \#* ]] && continue
   i=$((i+1))
   echo "$(date '+%F %T') START [$i] $line" | tee -a "$q"

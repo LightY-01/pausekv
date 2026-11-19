@@ -1,0 +1,6 @@
+{
+  "_comment": "Accuracy drop (EM) used by the PauseKV controller = UPPER end of the paired 95% CI of the drop vs lossless recompute, Exp1, Qwen3-8B, 500 questions (runs 20261119-*_exp1_*). Conservative on purpose.",
+  "delayed:0.5": 0.006,
+  "delayed:0.25": 0.016,
+  "delayed:0.1": 0.022
+}
