@@ -60,6 +60,11 @@ def gpu_text():
     return "\n".join(lines)
 
 
+def _redact(key, value):
+    """Never write tokens / keys / passwords into run dirs."""
+    return "<redacted>" if any(w in key.upper() for w in ("TOKEN", "KEY", "SECRET", "PASS")) else value
+
+
 def env_text():
     import torch, transformers
     return "\n".join([
@@ -111,7 +116,7 @@ class Run:
             (self.dir / "git.diff").write_text(_git("diff"))
         (self.dir / "command.txt").write_text(
             f"cwd {os.getcwd()}\nargv {' '.join(sys.argv)}\n"
-            + "".join(f"{k}={v}\n" for k, v in os.environ.items()
+            + "".join(f"{k}={_redact(k, v)}\n" for k, v in os.environ.items()
                       if k.startswith(("CUDA_", "HF_", "PYTORCH_", "TRANSFORMERS_"))))
         (self.dir / "config.json").write_text(json.dumps(config, indent=2, default=str))
         (self.dir / "data.json").write_text(json.dumps(data, indent=2))

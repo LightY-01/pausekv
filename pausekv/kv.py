@@ -56,6 +56,7 @@ class AgentKV:
     cache: object = None            # DynamicCache on GPU, or None
     cpu_kv: list = None             # offloaded (k, v) pinned CPU tensors
     where: str = "none"             # gpu | cpu | dropped | none
+    pin_handle: tuple = None        # (PinnedPool, block range) while cpu_kv lives in a pool
     qwin: dict = field(default_factory=dict)  # layer -> rotated query rows of last W tokens [1,Hq,W,d]
 
     @property
@@ -81,26 +82,94 @@ class AgentKV:
 
 # ---------------------------------------------------------------- actions
 
-def offload(st: AgentKV, non_blocking=True):
+class PinnedPool:
+    """One pinned host buffer, pinned ONCE at start-up; each offload takes a piece of it.
+
+    Why: pinning fresh host pages runs at ~0.8 GB/s, copying into already-pinned pages at ~55 GB/s
+    (bench_costs: first offload of each size 0.8 GB/s, repeats 55 GB/s). Allocating new pinned tensors per
+    offload made Exp2 offloads ~20x slower than the cost model assumed. First-fit over 2 MiB blocks.
+    """
+    ALIGN = 512
+
+    def __init__(self, nbytes, block=2 << 20):
+        self.block = block
+        self.n = max(1, math.ceil(nbytes / block))
+        t = time.perf_counter()
+        self.buf = torch.empty(self.n * block, dtype=torch.uint8, pin_memory=True)
+        self.pin_s = time.perf_counter() - t
+        self.free = [(0, self.n)]  # sorted (start_block, n_blocks)
+        self.misses = 0            # offloads that did not fit (fell back to a fresh pinned allocation)
+        self.used_peak = 0
+
+    def alloc(self, nbytes):
+        need = max(1, math.ceil(nbytes / self.block))
+        for i, (s, n) in enumerate(self.free):
+            if n >= need:
+                self.free[i:i + 1] = [(s + need, n - need)] if n > need else []
+                used = self.n - sum(n for _, n in self.free)
+                self.used_peak = max(self.used_peak, used * self.block)
+                return (s, need)
+        self.misses += 1
+        return None
+
+    def release(self, h):
+        s, n = h
+        fr = sorted(self.free + [(s, n)])
+        merged = []
+        for a, m in fr:
+            if merged and merged[-1][0] + merged[-1][1] == a:
+                merged[-1] = (merged[-1][0], merged[-1][1] + m)
+            else:
+                merged.append((a, m))
+        self.free = merged
+
+    def tensors(self, h, like):
+        """Views into the block range h, one per tensor in `like` (same shape/dtype)."""
+        off = h[0] * self.block
+        out = []
+        for x in like:
+            nb = x.numel() * x.element_size()
+            out.append(self.buf[off:off + nb].view(x.dtype).view(x.shape))
+            off += -(-nb // self.ALIGN) * self.ALIGN
+        return out
+
+
+def offload(st: AgentKV, non_blocking=True, pool: PinnedPool = None):
     assert st.where == "gpu"
-    st.cpu_kv = []
-    for k, v in cache_layers(st.cache):
-        kc = torch.empty(k.shape, dtype=k.dtype, pin_memory=True)
-        vc = torch.empty(v.shape, dtype=v.dtype, pin_memory=True)
-        kc.copy_(k, non_blocking=non_blocking)
-        vc.copy_(v, non_blocking=non_blocking)
-        st.cpu_kv.append((kc, vc))
+    layers = cache_layers(st.cache)
+    flat = [x for kv in layers for x in kv]
+    h = None
+    if pool is not None:
+        total = sum(-(-x.numel() * x.element_size() // PinnedPool.ALIGN) * PinnedPool.ALIGN for x in flat)
+        h = pool.alloc(total)
+    if h is not None:
+        dst = pool.tensors(h, flat)
+        st.pin_handle = (pool, h)
+    else:
+        dst = [torch.empty(x.shape, dtype=x.dtype, pin_memory=True) for x in flat]
+        st.pin_handle = None
+    for d, x in zip(dst, flat):
+        d.copy_(x, non_blocking=non_blocking)
+    st.cpu_kv = [(dst[2 * i], dst[2 * i + 1]) for i in range(len(layers))]
     torch.cuda.synchronize()
     st.cache = None
     st.where = "cpu"
 
 
+def _release_pinned(st: AgentKV):
+    h = getattr(st, "pin_handle", None)
+    if h is not None:
+        h[0].release(h[1])
+    st.pin_handle = None
+
+
 def reload(st: AgentKV, config, device="cuda"):
     assert st.where == "cpu"
     kv = [(k.to(device, non_blocking=True), v.to(device, non_blocking=True)) for k, v in st.cpu_kv]
-    torch.cuda.synchronize()
+    torch.cuda.synchronize()  # copies finished -> the pinned piece can be reused
     st.cache = make_cache(kv, config)
     st.cpu_kv = None
+    _release_pinned(st)
     st.where = "gpu"
 
 
@@ -108,6 +177,7 @@ def drop(st: AgentKV):
     """Recompute action, part 1: free the cache, keep token ids. Re-prefill happens on resume."""
     st.cache = None
     st.cpu_kv = None
+    _release_pinned(st)
     st.where = "dropped"
 
 

@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT))
 from pausekv.agent import Agent  # noqa: E402
 from pausekv.controller import Controller, CostModel  # noqa: E402
 from pausekv.episode import exact_match, f1_score  # noqa: E402
-from pausekv.kv import compress, drop, offload, reload, slots_after_compress  # noqa: E402
+from pausekv.kv import PinnedPool, compress, drop, offload, reload, slots_after_compress  # noqa: E402
 from pausekv.lm import LM  # noqa: E402
 from pausekv.runlog import JsonlWriter, Run  # noqa: E402
 from pausekv.tools import Search  # noqa: E402
@@ -82,6 +82,8 @@ def main():
     ap.add_argument("--dtype", default="bfloat16")
     ap.add_argument("--mem_fraction", type=float, default=None)
     ap.add_argument("--seed", type=int, default=0, help="seeds arrivals, tool waits and tool types")
+    ap.add_argument("--pinned_gb", type=float, default=40,
+                    help="pinned host pool for offloads, pinned once before the clock starts (0 = old per-offload pinning)")
     ap.add_argument("--run_name", default=None)
     ap.add_argument("--debug", action="store_true")
     a = ap.parse_args()
@@ -99,6 +101,15 @@ def main():
     dq = json.loads(Path(a.dq_json).read_text()) if a.dq_json and Path(a.dq_json).exists() else \
         (json.loads(a.dq_json) if a.dq_json else {})
     ctrl = Controller(cost, dq, eps=a.eps, ratios=tuple(a.ratios), mode=a.compress_mode)
+    pool, gb = None, a.pinned_gb
+    while gb >= 1 and pool is None:  # if pinning that much fails, try half (recorded in summary)
+        try:
+            pool = PinnedPool(int(gb * 1e9))
+        except RuntimeError as e:
+            log.warning("pinning %.0f GB failed (%s); trying %.0f GB", gb, str(e)[:200], gb / 2)
+            gb /= 2
+    if pool:
+        log.info("pinned pool %.0f GB ready in %.1f s", gb, pool.pin_s)
     events = JsonlWriter(run.path("events.jsonl"), key="n")
     agents_out = JsonlWriter(run.path("agents.jsonl"), key="idx")
 
@@ -186,7 +197,7 @@ def main():
         t = time.perf_counter()
         before = gpu_bytes(r)
         if act == "offload" and kv.where == "gpu":
-            offload(kv)
+            offload(kv, pool=pool)
             emulate_link(before, time.perf_counter() - t)
         elif act == "recompute" and kv.where in ("gpu", "cpu"):
             drop(kv)
@@ -343,6 +354,11 @@ def main():
     done = [json.loads(l) for l in open(run.path("agents.jsonl"), encoding="utf-8")]
     lat = np.array([d["latency"] for d in done])
     acts = {}
+    action_secs = {}
+    for e in map(json.loads, open(run.path("events.jsonl"), encoding="utf-8")):
+        if e["ev"] == "action":
+            k = e["action"] if e["reason"] == "pause" else f"{e['reason']}:{e['action']}"
+            action_secs[k] = round(action_secs.get(k, 0.0) + e["secs"], 3)
     for d in done:
         for x in d["actions"]:
             acts[x] = acts.get(x, 0) + 1
@@ -355,7 +371,11 @@ def main():
                "resume_delay_mean": float(np.mean([x for d in done for x in d["resume_delays"]] or [0])),
                "queue_wait_mean": float(np.mean([x for d in done for x in d["queue_waits"]] or [0])),
                "peak_alloc_gb": torch.cuda.max_memory_allocated() / 2**30,
-               "peak_reserved_gb": torch.cuda.max_memory_reserved() / 2**30}
+               "peak_reserved_gb": torch.cuda.max_memory_reserved() / 2**30,
+               "action_secs": action_secs,
+               "pinned_gb": gb if pool else 0, "pool_pin_s": pool.pin_s if pool else None,
+               "pool_misses": pool.misses if pool else None,
+               "pool_peak_gb": pool.used_peak / 1e9 if pool else None}
     run.path("summary.json").write_text(json.dumps(summary, indent=2))
     log.info("SUMMARY %s", json.dumps(summary))
     events.close(); agents_out.close()
