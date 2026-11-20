@@ -39,6 +39,7 @@ CLIENT_IDX=0
 for g in $USABLE; do [ "$g" = "$GPU" ] && break; CLIENT_IDX=$((CLIENT_IDX + 1)); done
 export CUDA_DEVICE_ORDER=PCI_BUS_ID
 export CUDA_VISIBLE_DEVICES="$CLIENT_IDX"
+export PK_GPU="$GPU"   # nvidia-smi index, for scripts/wait_gpu_quiet.sh
 # Hard cap on our device memory under MPS (protects other users even if our code misbehaves).
 export CUDA_MPS_PINNED_DEVICE_MEM_LIMIT="0=${MEM_LIMIT:-30G}"
 
