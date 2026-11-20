@@ -36,11 +36,32 @@ def load(runs_dir, prefix="exp2"):
         for e in ev:
             if e["ev"] == "action":
                 act_s[e["action"] if e["reason"] == "pause" else f"{e['reason']}:{e['action']}"] += e["secs"]
+        # another job on our GPU: nvidia-smi total clearly above our own peak (reserved + ~0.6 GB context)
+        ours = s["peak_reserved_gb"] * 1024 + 600
+        n_shared = sum(1 for x in smi if x > ours + 2000)
         rows.append(dict(dir=d.name, policy=m[1], waits=m[2], link=m[3], M=float(m[4] or s["budget_gb"]),
                          seed=int(m[5]), s=s, agents=agents, gpu0_max_mib=max(smi) if smi else None,
                          rd_p95=float(np.percentile(rd, 95)) if rd else 0.0,
-                         pause_action_s=sum(act_s.values())))
+                         pause_action_s=sum(act_s.values()),
+                         shared_samples=n_shared, disturbed=n_shared >= 3))
     return rows
+
+
+def latest_clean(rows):
+    """Newest run per name, unless it was disturbed; then the newest undisturbed one (if any).
+    Returns (kept rows, list of dropped disturbed run dirs that had no clean replacement)."""
+    by = {}
+    for r in sorted(rows, key=lambda r: r["dir"]):
+        key = (r["policy"], r["waits"], r["link"], r["M"], r["seed"])
+        by.setdefault(key, []).append(r)
+    kept, dropped = [], []
+    for key, rs in by.items():
+        clean = [r for r in rs if not r["disturbed"]]
+        if clean:
+            kept.append(clean[-1])
+        else:
+            dropped.append(rs[-1]["dir"])
+    return kept, dropped
 
 
 def paired_ci(a, b, n=10000, seed=0):
@@ -57,7 +78,9 @@ def main():
     ap.add_argument("--baseline", default="keep")
     ap.add_argument("--csv", default=None)
     a = ap.parse_args()
-    rows = load(a.runs, a.prefix)
+    rows, dropped = latest_clean(load(a.runs, a.prefix))
+    if dropped:
+        print("DISTURBED (another job on the GPU), no clean re-run, left out:", *dropped, sep="\n  ")
     groups = defaultdict(dict)
     for r in rows:
         groups[(r["waits"], r["link"], r["M"], r["seed"])][r["policy"]] = r

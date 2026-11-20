@@ -19,7 +19,7 @@ import numpy as np  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from analysis.exp2_table import load as load_exp2, paired_ci  # noqa: E402
+from analysis.exp2_table import latest_clean, load as load_exp2  # noqa: E402
 from analysis.paired import boot_ci, load as load_exp1  # noqa: E402
 
 # Reference categorical palette, fixed order (dataviz skill, references/palette.md, light mode).
@@ -179,119 +179,179 @@ def exp1(runs, out):
 
 
 # ------------------------------------------------------------------ Exp2
-def setting_name(w, link, M, seed):
-    s = f"{w}, {'native' if link == 'native' else link.replace('link', '') + ' GB/s'}"
-    return s + (f", M={M:g}" if M != 3 else "") + f", s{seed}"
+WORDER = {"short": 0, "medium": 1, "mixed": 2, "long": 3}
+
+
+def link_gbps(link):
+    return 47.0 if link == "native" else float(link[4:])  # native: measured ~47 GB/s reload
+
+
+def setting_name(w, link, M):
+    s = f"{w}, {'native link' if link == 'native' else link[4:] + ' GB/s'}"
+    return s + (f", M={M:g} GB" if M != 3 else "")
 
 
 def exp2(runs, out, prefix):
-    rows = load_exp2(runs, prefix)
+    rows, dropped = latest_clean(load_exp2(runs, prefix))
     if not rows:
         print(f"exp2: no runs with prefix {prefix}, skipped")
         return
     for r in rows:
         src(f"exp2 {r['policy']} {r['waits']} {r['link']} M{r['M']:g} s{r['seed']}", r["dir"])
-    G = defaultdict(dict)
+    for d in dropped:
+        src("exp2 LEFT OUT (another job on the GPU, no clean re-run)", d)
+    G = defaultdict(dict)  # (waits, link, M, seed) -> policy -> row
     for r in rows:
         G[(r["waits"], r["link"], r["M"], r["seed"])][r["policy"]] = r
-    main = [k for k in G if k[2] == 3 and k[1] in ("native", "link4") and "offload" in G[k]]
-    wo = {"short": 0, "medium": 1, "mixed": 2, "long": 3}
-    main.sort(key=lambda k: (k[1] != "native", wo[k[0]], k[3]))
+    # per setting (waits, link, M): policy -> list of (seed, latency minus offload, row)
+    D = defaultdict(lambda: defaultdict(list))
+    for (w, l, M, seed), g in G.items():
+        if "offload" not in g:
+            continue
+        for p, r in g.items():
+            D[(w, l, M)][p].append((seed, r["s"]["latency_mean"] - g["offload"]["s"]["latency_mean"], r))
+    nseed = {k: len(v["offload"]) for k, v in D.items()}
 
-    # figure: paired latency difference vs offload, per setting
-    fig, ax = plt.subplots(figsize=(6.6, 0.42 * len(main) + 0.9))
+    # ---- main figure: M=3, native and 4 GB/s, every waits setting; mean over seeds + each seed
+    main = sorted([k for k in D if k[2] == 3 and k[1] in ("native", "link4")],
+                  key=lambda k: (k[1] != "native", WORDER[k[0]]))
     pols = [p for p in POLICIES if p != "offload"]
+    fig, ax = plt.subplots(figsize=(6.6, 0.45 * len(main) + 1.0))
     for yi, k in enumerate(main):
-        b = G[k]["offload"]
         for j, p in enumerate(pols):
-            if p not in G[k]:
+            v = [d for _, d, _ in D[k].get(p, [])]
+            if not v:
                 continue
-            r = G[k][p]
-            ids = sorted(set(r["agents"]) & set(b["agents"]))
-            m, lo, hi = paired_ci([r["agents"][i]["latency"] for i in ids], [b["agents"][i]["latency"] for i in ids])
-            y = yi + (j - 2) * 0.13
-            ax.errorbar(m, y, xerr=[[m - lo], [hi - m]], color=PCOL[p], marker=PMARK[p], ms=6 if p == "pausekv" else 4,
-                        capsize=0, elinewidth=1.2, lw=0, label=None)
+            y = yi + (j - 2) * 0.14
+            ax.scatter(v, [y] * len(v), s=9, color=PCOL[p], alpha=0.45, linewidths=0)
+            ax.plot([min(v), max(v)], [y, y], color=PCOL[p], lw=1, alpha=0.6)
+            ax.scatter([np.mean(v)], [y], s=45 if p == "pausekv" else 22, color=PCOL[p], marker=PMARK[p], zorder=3,
+                       edgecolors="white", linewidths=0.6)
     ax.axvline(0, color=INK2, lw=0.8)
-    ax.set_yticks(range(len(main)), [setting_name(*k) for k in main])
+    ax.set_yticks(range(len(main)),
+                  [f"{setting_name(*k)}  ({nseed[k]} seed{'s' if nseed[k] > 1 else ''})" for k in main])
     ax.invert_yaxis()
-    ax.set_xlabel("mean completion time minus Offload (s), per-agent paired 95% CI   (left = faster)")
-    hs = [plt.Line2D([], [], color=PCOL[p], marker=PMARK[p], lw=0, ms=6 if p == "pausekv" else 4) for p in pols]
-    ax.legend(hs, [PLABEL[p] for p in pols], ncol=5, fontsize=7, loc="upper center", bbox_to_anchor=(0.5, -0.18 - 0.6 / len(main)))
+    ax.set_xlabel("mean completion time minus Offload (s)   (left = faster; large mark = mean over seeds, dots = seeds)")
+    hs = [plt.Line2D([], [], color=PCOL[p], marker=PMARK[p], lw=0, ms=7 if p == "pausekv" else 5) for p in pols]
+    ax.legend(hs, [PLABEL[p] for p in pols], ncol=5, fontsize=7, loc="upper center",
+              bbox_to_anchor=(0.5, -0.12 - 0.5 / len(main)))
     fig.tight_layout(); save(fig, out / "figs" / f"{prefix}_latency.pdf")
 
-    # table: main results
-    lines = [r"\begin{tabular}{llrrrrrl}", r"\toprule",
-             r"Setting & Policy & Tasks/min & Mean (s) & p95 (s) & Resume (ms) & Preempt. & Main actions \\", r"\midrule"]
+    # ---- main table: per setting and policy, mean over seeds
+    def share(rs):
+        acts = defaultdict(int)
+        for r in rs:
+            for a, v in r["s"]["actions"].items():
+                if a.startswith(("pressure:", "preempt:", "ttl_expired:")):
+                    a = a.split(":", 1)[1]
+                acts[a] += v
+        tot = sum(acts.values())
+        top = sorted(acts.items(), key=lambda kv: -kv[1])[:2]
+        return ", ".join(f"{a.replace('delayed:', 'comp. ')} {100 * v / tot:.0f}%" for a, v in top)
+
+    lines = [r"\begin{tabular}{llrrrrrrl}", r"\toprule",
+             r"Setting & Policy & Seeds & Tasks/min & Mean (s) & vs Offload (s) [min, max] & Resume (ms) & Preempt. "
+             r"& Actions \\", r"\midrule"]
     for k in main:
         first = True
         for p in POLICIES:
-            if p not in G[k]:
+            L = D[k].get(p)
+            if not L:
                 continue
-            s = G[k][p]["s"]
-            acts = sorted(s["actions"].items(), key=lambda kv: -kv[1])[:2]
-            act = ", ".join(f"{a.replace('delayed:', 'comp. ')} {v}" for a, v in acts)
-            lines.append(f"{setting_name(*k) if first else ''} & {PLABEL[p]} & {s['tasks_per_min']:.2f} & "
-                         f"{s['latency_mean']:.1f} & {s['latency_p95']:.1f} & {1000 * s['resume_delay_mean']:.0f} & "
-                         f"{s['preemptions']} & {act} \\\\")
+            rs = [r for _, _, r in L]
+            dv = [d for _, d, _ in L]
+
+            def m(f):
+                return np.mean([f(r["s"]) for r in rs])
+            if p == "offload":
+                dl = "--"
+            elif len(dv) > 1:
+                dl = f"{np.mean(dv):+.1f} [{min(dv):+.1f}, {max(dv):+.1f}]"
+            else:
+                dl = f"{dv[0]:+.1f}"
+            lines.append(f"{setting_name(*k) if first else ''} & {PLABEL[p]} & {len(rs)} & "
+                         f"{m(lambda s: s['tasks_per_min']):.2f} & {m(lambda s: s['latency_mean']):.1f} & {dl} & "
+                         f"{m(lambda s: 1000 * s['resume_delay_mean']):.0f} & {m(lambda s: s['preemptions']):.0f} & "
+                         f"{share(rs)} \\\\")
             first = False
         lines.append(r"\midrule")
     lines[-1] = r"\bottomrule"
     lines.append(r"\end{tabular}")
-    (out / "gen" / f"{prefix}_table.tex").write_text("\n".join(lines).replace("_", r"\_") + "\n")
+    txt = "\n".join(lines).replace("_", r"\_").replace("%", r"\%")
+    (out / "gen" / f"{prefix}_table.tex").write_text(txt + "\n")
 
-    # figure: action map of PauseKV (share of pause decisions per action), every setting incl. sweeps
-    pk = sorted([k for k in G if "pausekv" in G[k]], key=lambda k: (k[2], k[1] != "native", wo[k[0]], k[3]))
-    if pk:
-        kinds = ["keep", "offload", "recompute", "delayed:0.5", "delayed:0.25", "delayed:0.1"]
-        # same colour as the fixed policy that always takes this action; compress ratios differ by hatch
-        kcol = {"keep": PCOL["keep"], "offload": PCOL["offload"], "recompute": PCOL["recompute"],
-                "delayed:0.5": PCOL["compress"], "delayed:0.25": PCOL["compress"], "delayed:0.1": PCOL["compress"]}
-        khatch = {"delayed:0.5": "", "delayed:0.25": "////", "delayed:0.1": "xxxx"}
-        fig, ax = plt.subplots(figsize=(6.6, 0.3 * len(pk) + 0.9))
-        for yi, k in enumerate(pk):
-            acts = defaultdict(int)
-            for a, v in G[k]["pausekv"]["s"]["actions"].items():
+    # ---- action map: what PauseKV chose, every setting, summed over seeds
+    pk = sorted([k for k in D if "pausekv" in D[k]], key=lambda k: (k[2], -link_gbps(k[1]), WORDER[k[0]]))
+    kinds = ["keep", "offload", "recompute", "delayed:0.5", "delayed:0.25", "delayed:0.1"]
+    kcol = {"keep": PCOL["keep"], "offload": PCOL["offload"], "recompute": PCOL["recompute"],
+            "delayed:0.5": PCOL["compress"], "delayed:0.25": PCOL["compress"], "delayed:0.1": PCOL["compress"]}
+    khatch = {"delayed:0.5": "", "delayed:0.25": "////", "delayed:0.1": "xxxx"}
+    fig, ax = plt.subplots(figsize=(6.6, 0.3 * len(pk) + 0.9))
+    for yi, k in enumerate(pk):
+        acts = defaultdict(int)
+        for _, _, r in D[k]["pausekv"]:
+            for a, v in r["s"]["actions"].items():
                 acts[a.split(":", 1)[1] if a.startswith("pressure:") else a] += v
-            tot = sum(acts.values()); left = 0
-            for a in kinds:
-                w = acts.get(a, 0) / tot
-                if w:
-                    ax.barh(yi, w, left=left, color=kcol[a], edgecolor="white", linewidth=1, height=0.7,
-                            hatch=khatch.get(a, ""))
-                    if w > 0.08:
-                        ax.text(left + w / 2, yi, f"{100 * w:.0f}%", ha="center", va="center", fontsize=6.5, color=INK)
-                    left += w
-        ax.set_yticks(range(len(pk)), [setting_name(*k) for k in pk]); ax.invert_yaxis()
-        ax.set_xlim(0, 1); ax.set_xlabel("share of PauseKV decisions (at pause or under memory pressure)")
-        ax.grid(False)
-        h, l = [], []
+        tot = sum(acts.values())
+        left = 0
         for a in kinds:
-            h.append(plt.Rectangle((0, 0), 1, 1, facecolor=kcol[a], edgecolor="white", hatch=khatch.get(a, "")))
-            l.append(a.replace("delayed:", "compress r="))
-        ax.legend(h, l, ncol=6, fontsize=7, loc="upper center", bbox_to_anchor=(0.5, -0.12 - 0.5 / len(pk)))
-        fig.tight_layout(); save(fig, out / "figs" / f"{prefix}_action_map.pdf")
+            w = acts.get(a, 0) / tot
+            if w:
+                ax.barh(yi, w, left=left, color=kcol[a], edgecolor="white", linewidth=1, height=0.7,
+                        hatch=khatch.get(a, ""))
+                if w > 0.08:
+                    ax.text(left + w / 2, yi, f"{100 * w:.0f}%", ha="center", va="center", fontsize=6.5, color=INK)
+                left += w
+    ax.set_yticks(range(len(pk)), [setting_name(*k) for k in pk])
+    ax.invert_yaxis()
+    ax.set_xlim(0, 1)
+    ax.set_xlabel("share of PauseKV decisions (at pause or under memory pressure), all seeds")
+    ax.grid(False)
+    h = [plt.Rectangle((0, 0), 1, 1, facecolor=kcol[a], edgecolor="white", hatch=khatch.get(a, "")) for a in kinds]
+    ax.legend(h, [a.replace("delayed:", "compress r=") for a in kinds], ncol=6, fontsize=7, loc="upper center",
+              bbox_to_anchor=(0.5, -0.12 - 0.5 / len(pk)))
+    fig.tight_layout(); save(fig, out / "figs" / f"{prefix}_action_map.pdf")
 
-    # sweeps (only if present): link speed and memory budget, medium waits, seed 0
-    for kind, keyf, xlab, fname in (
-            ("link", lambda k: k[0] == "medium" and k[2] == 3 and k[3] == 0,
-             "CPU-GPU link speed (GB/s, emulated; 'native' plotted at measured ~47)", "link_sweep"),
-            ("M", lambda k: k[0] == "medium" and k[1] == "native" and k[3] == 0, "KV budget M (GB)", "budget_sweep")):
-        ks = [k for k in G if keyf(k)]
-        xv = (lambda k: 47.0 if k[1] == "native" else float(k[1][4:])) if kind == "link" else (lambda k: k[2])
-        if len({xv(k) for k in ks}) < 3:
-            print(f"exp2: {fname} needs >= 3 settings, have {sorted({xv(k) for k in ks})}; skipped")
+    # ---- sweeps (medium waits): x = link speed (M=3) or budget (native link); y = latency minus offload
+    sweeps = (("link_sweep", lambda k: k[0] == "medium" and k[2] == 3, lambda k: link_gbps(k[1]),
+               "CPU-GPU link speed (GB/s; 1-16 emulated, 47 = real link)", True),
+              ("budget_sweep", lambda k: k[0] == "medium" and k[1] == "native", lambda k: k[2],
+               "KV memory budget M (GB)", False))
+    for fname, sel, xf, xlab, logx in sweeps:
+        ks = sorted([k for k in D if sel(k)], key=xf)
+        if len(ks) < 3:
+            print(f"exp2: {fname}: only {len(ks)} settings, skipped")
             continue
-        fig, ax = plt.subplots(figsize=(3.3, 2.5))
-        for p in POLICIES:
-            pts = sorted((xv(k), G[k][p]["s"]["latency_mean"]) for k in ks if p in G[k])
-            if len(pts) >= 2:
-                ax.plot(*zip(*pts), color=PCOL[p], marker=PMARK[p], ms=5, label=PLABEL[p])
-        if kind == "link":
+        fig, ax = plt.subplots(figsize=(3.3, 2.6))
+        for p in pols:
+            pts = [(xf(k), np.mean([d for _, d, _ in D[k][p]]), min(d for _, d, _ in D[k][p]),
+                    max(d for _, d, _ in D[k][p])) for k in ks if p in D[k]]
+            if len(pts) < 2:
+                continue
+            x, y, lo, hi = map(np.array, zip(*pts))
+            ax.errorbar(x, y, yerr=[y - lo, hi - y], color=PCOL[p], marker=PMARK[p], ms=6 if p == "pausekv" else 4,
+                        capsize=0, elinewidth=0.8, lw=1.5, label=PLABEL[p])
+        ax.axhline(0, color=INK2, lw=0.8)
+        if logx:
             ax.set_xscale("log")
-        ax.set_xlabel(xlab, fontsize=7.5); ax.set_ylabel("mean completion time (s)"); ax.legend(fontsize=7)
+            ax.set_xticks([1, 2, 4, 8, 16, 47], ["1", "2", "4", "8", "16", "47"])
+        ax.set_xlabel(xlab, fontsize=7.5)
+        ax.set_ylabel("completion time minus Offload (s)", fontsize=8)
+        ax.legend(fontsize=6.5)
         fig.tight_layout(); save(fig, out / "figs" / f"{prefix}_{fname}.pdf")
-    print(f"exp2 ({prefix}): {len(rows)} runs, {len(main)} main settings")
+
+    # numbers the report text quotes
+    with open(out / "gen" / f"{prefix}_numbers.txt", "w") as f:
+        for k in sorted(D, key=lambda k: (k[2], -link_gbps(k[1]), WORDER[k[0]])):
+            for p in POLICIES:
+                if p in D[k]:
+                    v = [d for _, d, _ in D[k][p]]
+                    rs = [r for _, _, r in D[k][p]]
+                    f.write(f"{setting_name(*k):30s} {p:10s} n={len(v)} vs_offload mean {np.mean(v):+6.1f} "
+                            f"min {min(v):+6.1f} max {max(v):+6.1f} | lat {np.mean([r['s']['latency_mean'] for r in rs]):6.1f}"
+                            f" tpm {np.mean([r['s']['tasks_per_min'] for r in rs]):5.2f} seeds {sorted(s for s, _, _ in D[k][p])}\n")
+        f.write("left out (disturbed, no clean re-run): " + ", ".join(dropped) + "\n")
+    print(f"exp2 ({prefix}): {len(rows)} clean runs, {len(dropped)} left out, {len(main)} main settings")
 
 
 # ------------------------------------------------------------------ offload pinning lesson (day 2 vs day 3)
