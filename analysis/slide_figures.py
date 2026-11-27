@@ -167,7 +167,7 @@ def fig_flow():
         arrow(ax, 2.27, 1.73, x + 0.39, 1.1, color=C[k], lw=1)
         arrow(ax, x + 0.39, 0.7, x + 0.39, 0.48, color=LINE, lw=0.9)
     box(ax, 0.05, 0.08, 3.23, 0.38, "Tool returns → cache back (or rebuilt) → agent continues",
-        fc="white", ec=LINE, fs=6.6)
+        fc="white", ec=LINE, fs=6.0)
     save(fig, "flow")
 
 
