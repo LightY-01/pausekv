@@ -55,6 +55,51 @@ class Rt:
         self.expect_back = 0.0
 
 
+def warmup(lm, search, pool, questions_path, a, log):
+    """One untimed agent (the first question of the file, outside the q_offset workload) through every GPU code
+    path the runner uses: prefill + decode, offload + reload, delayed compression, drop + rebuild. Without it the
+    first model step (3-15 s in some runs) and the first compression (0.4-8.5 s) pay one-time CUDA set-up costs
+    inside the measured run, and with one GPU worker that delay hits every agent. Never fatal."""
+    t = time.perf_counter()
+    try:
+        q = json.loads(open(questions_path, encoding="utf-8").readline())["question"]
+        ag = Agent(lm, q, max_searches=3, max_new=a.max_new, min_searches=3)
+        ag.start()
+        did = ["prefill+decode"]
+        tools = 0
+        for _ in range(8):  # two tool turns, so delayed compression has an older turn to work on
+            kind, payload = ag.run_until_pause()
+            if kind == "nudge":
+                ag.nudge()
+                continue
+            if kind != "tool":
+                break
+            hits = search.search(payload, a.top_k) if payload else []
+            ag.resume(search.format(hits) if hits else "No results. Write a search query.")
+            tools += 1
+            if tools == 2:
+                break
+        did.append(f"{tools} tool turns")
+        # every pause path, whatever the model did above (the cache exists in all cases)
+        offload(ag.kv, pool=pool)
+        torch.cuda.synchronize()
+        reload(ag.kv, lm.config)
+        did.append("offload+reload")
+        compress(ag.kv, lm.config, "delayed", float(a.compress_r), ag.turn)
+        did.append(f"compress ({ag.kv.logical_len}->{ag.kv.phys_len} slots)")
+        drop(ag.kv)
+        lm.rebuild(ag.kv)
+        did.append("rebuild")
+        torch.cuda.synchronize()
+        drop(ag.kv)
+        log.info("warm-up ran: %s", ", ".join(did))
+    except Exception as e:  # noqa: BLE001
+        log.warning("warm-up failed (%s: %s); continuing without it", type(e).__name__, str(e)[:300])
+    torch.cuda.synchronize()
+    torch.cuda.reset_peak_memory_stats()
+    return time.perf_counter() - t
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
@@ -84,6 +129,9 @@ def main():
     ap.add_argument("--seed", type=int, default=0, help="seeds arrivals, tool waits and tool types")
     ap.add_argument("--pinned_gb", type=float, default=40,
                     help="pinned host pool for offloads, pinned once before the clock starts (0 = old per-offload pinning)")
+    ap.add_argument("--warmup", action="store_true",
+                    help="before the clock starts, run one untimed agent through prefill, decode, offload/reload, "
+                         "compress and rebuild (removes first-call CUDA set-up stalls from the measured run)")
     ap.add_argument("--run_name", default=None)
     ap.add_argument("--debug", action="store_true")
     a = ap.parse_args()
@@ -110,6 +158,9 @@ def main():
             gb /= 2
     if pool:
         log.info("pinned pool %.0f GB ready in %.1f s", gb, pool.pin_s)
+    if a.warmup:
+        warmup_s = warmup(lm, search, pool, data / a.questions, a, log)
+        log.info("warm-up done in %.1f s", warmup_s)
     events = JsonlWriter(run.path("events.jsonl"), key="n")
     agents_out = JsonlWriter(run.path("agents.jsonl"), key="idx")
 
