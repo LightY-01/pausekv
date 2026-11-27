@@ -39,11 +39,15 @@ def load(runs_dir, prefix="exp2"):
         # another job on our GPU: nvidia-smi total clearly above our own peak (reserved + ~0.6 GB context)
         ours = s["peak_reserved_gb"] * 1024 + 600
         n_shared = sum(1 for x in smi if x > ours + 2000)
+        # cold-start stall: the first agent's first step normally starts within ~1 s; in some runs (any policy)
+        # it took 3-16 s, which delays every later agent and has nothing to do with the policy
+        first_start = next((e["t"] for e in ev if e["ev"] == "start"), 0.0)
         rows.append(dict(dir=d.name, policy=m[1], waits=m[2], link=m[3], M=float(m[4] or s["budget_gb"]),
                          seed=int(m[5]), s=s, agents=agents, gpu0_max_mib=max(smi) if smi else None,
                          rd_p95=float(np.percentile(rd, 95)) if rd else 0.0,
                          pause_action_s=sum(act_s.values()),
-                         shared_samples=n_shared, disturbed=n_shared >= 3))
+                         shared_samples=n_shared, first_start_s=first_start,
+                         disturbed=n_shared >= 3 or first_start > 3.0))
     return rows
 
 
