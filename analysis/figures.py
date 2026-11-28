@@ -390,7 +390,7 @@ def main():
     for f in list((out / "figs").glob(f"{a.exp2_prefix}_*.pdf")) + list((out / "gen").glob(f"{a.exp2_prefix}_*.tex")):
         shutil.copyfile(f, f.with_name("main" + f.name[len(a.exp2_prefix):]))
     (out / "gen" / "main_prefix.tex").write_text(
-        r"\newcommand{\ExpTwoData}{" + ("day 3, pinned pool" if a.exp2_prefix == "exp2p" else
+        r"\newcommand{\ExpTwoData}{" + ("days 3--7, pinned pool" if a.exp2_prefix == "exp2p" else
                                          "day 2, PRELIMINARY: per-offload pinning") + "}\n")
     offload_cost(a.runs, out)
     (out / "gen" / "sources.txt").write_text("\n".join(SOURCES) + "\n")
